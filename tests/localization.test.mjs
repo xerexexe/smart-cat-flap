@@ -6,6 +6,33 @@ globalThis.window = {};
 const {languageFor, translateState, buildConfig, formatSensorValue, reportedState, nightWindow, nightDeviceOnline, nightScheduleRequest, catPhotoPath, batteryLevel, catLocation, batteryColor, batteryEstimateNotice, batteryHistoryNotice, chargingTime, SmartCatFlapCard} = await import('../frontend/smart-cat-flap-card.js');
 const {runtimeDataNotice} = await import('../frontend/smart-cat-flap-card.js');
 const {batteryDisplayState} = await import('../frontend/smart-cat-flap-card.js');
+const {plannedNightRest} = await import('../frontend/smart-cat-flap-card.js');
+
+test('December night rest explains the 22:03 report and keeps the battery visible',()=>{
+  const options={enabled:'on',start:22,end:6,source:'battery',connected:false,
+    lastReport:Date.parse('2026-12-08T21:03:00Z')/1000,now:Date.parse('2026-12-08T21:43:00Z'),timeZone:'Europe/Berlin'};
+  const rest=plannedNightRest(options);
+  assert.equal(rest.phase,'sleep');
+  assert.equal(rest.endLabel,'06:00');
+  assert.equal(plannedNightRest({...options,now:Date.parse('2026-12-09T04:59:00Z')}).phase,'sleep');
+  assert.equal(plannedNightRest({...options,now:Date.parse('2026-12-09T05:10:00Z')}).phase,'waking');
+  assert.equal(plannedNightRest({...options,now:Date.parse('2026-12-09T05:16:00Z')}),null);
+  const display=batteryDisplayState({state:'stale'},{state:{state:'47',attributes:{}},retained:true},false,'de',options.now,5,true);
+  assert.equal(display.level,47);
+  assert.equal(display.muted,false);
+});
+
+test('a schedule cannot disguise an earlier failure, USB operation, invalid hours or daytime',()=>{
+  const options={enabled:'on',start:22,end:6,source:'battery',connected:false,
+    lastReport:Date.parse('2026-12-08T20:57:00Z')/1000,now:Date.parse('2026-12-08T21:43:00Z')};
+  assert.ok(plannedNightRest(options));
+  for(const patch of [{enabled:'off'},{source:'usb'},{connected:true},{start:'unavailable'}, {start:6,end:6},
+    {lastReport:NaN},{lastReport:Date.parse('2026-12-07T21:03:00Z')/1000},
+    {lastReport:Date.parse('2026-12-08T20:00:00Z')/1000},{now:Date.parse('2026-12-08T11:00:00Z')}])
+    assert.equal(plannedNightRest({...options,...patch}),null,JSON.stringify(patch));
+  assert.equal(plannedNightRest({...options,start:10,end:14,lastReport:Date.parse('2026-12-08T09:00:00Z')/1000,
+    now:Date.parse('2026-12-08T10:00:00Z')}).phase,'sleep');
+});
 
 test('a switched-off device cannot keep displaying a stale 31-percent battery',()=>{
   const reading={state:{state:'31',attributes:{}},retained:true};

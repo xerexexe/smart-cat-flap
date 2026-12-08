@@ -443,14 +443,40 @@ export function runtimeDataNotice(history, reading, language, now = Date.now()) 
   return '';
 }
 
-export function batteryDisplayState(history, reading, connected, language, now = Date.now(), reportingMinutes = 5) {
+// Infer expected sleep only from a reported schedule and a report near that
+// window; a schedule alone must not hide an earlier outage.
+export function plannedNightRest({enabled, start, end, source, connected, lastReport,
+    reportingMinutes = 5, timeZone = 'Europe/Berlin', now = Date.now()}) {
+  const window = nightWindow(start, end);
+  const report = Number(lastReport) * 1000;
+  if (connected || enabled !== 'on' || source !== 'battery' || !window?.hours ||
+      !Number.isFinite(report) || report <= 0 || report > now + 60000) return null;
+  const interval = Number(reportingMinutes);
+  const grace = Math.max(900, (Number.isFinite(interval) && interval > 0 ? interval : 5) * 180) * 1000;
+  try {
+    const format = new Intl.DateTimeFormat('en-GB', {timeZone, year:'numeric', month:'2-digit', day:'2-digit',
+      hour:'2-digit', minute:'2-digit', second:'2-digit', hourCycle:'h23'});
+    const wall = timestamp => {
+      const p = Object.fromEntries(format.formatToParts(new Date(timestamp)).map(x => [x.type, x.value]));
+      return Date.UTC(Number(p.year), Number(p.month)-1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second));
+    };
+    const localNow = wall(now), date = new Date(localNow);
+    let begins = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), window.start);
+    if (window.start > window.end && localNow < begins) begins -= 86400000;
+    const ends = begins + window.hours * 3600000;
+    if (localNow < begins || localNow > ends + grace || wall(report) < begins - grace) return null;
+    return {phase:localNow < ends ? 'sleep' : 'waking', endLabel:`${String(window.end).padStart(2,'0')}:00`, lastReport:Number(lastReport)};
+  } catch (_) { return null; }
+}
+
+export function batteryDisplayState(history, reading, connected, language, now = Date.now(), reportingMinutes = 5, planned = false) {
   const reportedLevel = batteryLevel(reading?.state?.state);
   const interval = Number(reportingMinutes);
   const grace = Math.max(900, (Number.isFinite(interval) && interval > 0 ? interval : 5) * 180);
   const report = Number(history?.attributes?.latest_report);
   const timestamp = report > 0 ? report * 1000 : Date.parse(reading?.state?.last_updated);
   const overdue = Number.isFinite(timestamp) ? now - timestamp > grace * 1000 : history?.state === 'stale';
-  const stale = !connected && overdue;
+  const stale = !connected && overdue && !planned;
   const empty = reportedLevel === 0;
   return {
     level: stale && !empty ? null : reportedLevel,
@@ -1059,6 +1085,20 @@ export class SmartCatFlapCard extends HTMLElement {
   }
   _entity(domain,key){const prefix=this._config.entity_prefix||(this._config.legacy?'katzenklappe':'smart_cat_flap');if(domain==='sensor'&&key==='estimated_runtime'&&this._hass?.states[`sensor.${prefix}_history_runtime`])return `sensor.${prefix}_history_runtime`;return `${domain}.${prefix}_${this._config.legacy?(LEGACY[key]||key):key}`;}
   _chargingTime(charge) {return chargingTime(this._hass.states,this._config.entity_prefix||(this._config.legacy?'katzenklappe':'smart_cat_flap'),this._config.legacy,this._language,charge);}
+  _plannedNightRest(connected) {
+    const history=this._hass.states[this._entity('sensor','history_model_status')];
+    const telemetry=this._hass.states[this._entity('sensor','battery_history_report')];
+    const liveReport=telemetry?.state?.startsWith('{')?Date.parse(telemetry.last_updated)/1000:0;
+    return plannedNightRest({
+      enabled:this._reading('switch','night_rest',true).state?.state,
+      start:this._reading('number','night_rest_start_hour',true).state?.state,
+      end:this._reading('number','night_rest_end_hour',true).state?.state,
+      source:this._reading('sensor','power_source',true).state?.state,
+      connected, lastReport:Math.max(Number(history?.attributes?.latest_report)||0,liveReport||0),
+      reportingMinutes:this._reading('number','reporting_interval',true).state?.state,
+      timeZone:this._hass.config?.time_zone||'Europe/Berlin',
+    });
+  }
   _reading(domain,key,retain=false,entityOverride=null){
     const entity=entityOverride||this._entity(domain,key),current=this._hass.states[entity];
     if(!retain)return {state:current,retained:false};
@@ -1095,6 +1135,7 @@ export class SmartCatFlapCard extends HTMLElement {
     const count=(domain,key)=>{const value=raw(domain,key);return value!==undefined&&value!==null&&value!==''&&Number.isFinite(Number(value))?new Intl.NumberFormat(language,{maximumFractionDigits:0}).format(Number(value)):'—';};
     put('.opening-count',count('sensor','openings_since_restart'));
     put('.pending-count',this._config.reliable_delivery?count('sensor','pending_openings'):'—');
+    const planned=this._plannedNightRest(connection==='on');
     const retain=Boolean(this._config.reliable_delivery),voltage=this._reading('sensor','battery_voltage',retain),source=this._reading('sensor','power_source',retain),charge=this._reading('sensor','charging_status',retain),runtime=this._reading('sensor','estimated_runtime',retain);
     put('.voltage',formatSensorValue(voltage.state||{state:'unknown'},this._entity('sensor','battery_voltage'),language));
     put('.power-tag',source.state?.state==='usb'?t('USB connected','USB angeschlossen'):source.state?.state==='battery'?t('Battery power','Akkubetrieb'):t('Source unknown','Quelle unbekannt'));
@@ -1103,7 +1144,7 @@ export class SmartCatFlapCard extends HTMLElement {
     root.querySelector('.battery').classList.toggle('is-charging',charging);
     const historyState=this._hass.states[this._entity('sensor','history_model_status')];
     const levelReading=this._reading('sensor','estimated_battery_level',retain);
-    const batteryDisplay=batteryDisplayState(historyState,levelReading,connection==='on',language,Date.now(),this._reading('number','reporting_interval',true).state?.state),level=batteryDisplay.level;
+    const batteryDisplay=batteryDisplayState(historyState,levelReading,connection==='on',language,Date.now(),this._reading('number','reporting_interval',true).state?.state,Boolean(planned)),level=batteryDisplay.level;
     const quality=this._reading('sensor','battery_estimate_quality',retain),qualityState=quality.state?.state,estimateNotice=batteryEstimateNotice(qualityState,language);
     root.querySelector('.battery').classList.toggle('has-level',level!==null&&level>0);
     root.querySelector('.battery').style.setProperty('--battery-color',batteryDisplay.color);
@@ -1133,6 +1174,18 @@ export class SmartCatFlapCard extends HTMLElement {
     const uncertain=qualityState==='uncertain'||historyState?.state==='partial';
     root.querySelector('.battery-warning').hidden=!low&&!uncertain&&!batteryDisplay.stale;
     put('.battery-warning',[batteryDisplay.notice,low?t('Battery low. Please allow it to recharge.','Akku niedrig. Bitte wieder aufladen lassen.'):'',uncertain?t('Estimate uncertain: charging and consumption during measurement gaps are not included. The saved full reference is retained.','Schätzung unsicher: Ladung und Verbrauch während Messlücken sind nicht enthalten. Der Vollpunkt bleibt gespeichert.'):''].filter(Boolean).join(' '));
+    if(planned){
+      const sleeping=planned.phase==='sleep';
+      put('.status-label',sleeping?t('Night rest','Nachtruhe'):t('Reconnecting expected','Verbindung erwartet'));
+      put('.hero-title',sleeping?t('Scheduled night rest.','Geplante Nachtruhe.'):t('Waiting for wake-up report.','Warten auf die Aufwachmeldung.'));
+      put('.hero-copy',`${t('The device is expected to sleep until','Das Gerät schläft planmäßig bis')} ${planned.endLabel}. ${t('Last reported battery values remain visible.','Die zuletzt gemeldeten Akkuwerte bleiben sichtbar.')}`);
+      put('.ready-tag',t('Detection paused overnight','Erkennung nachts pausiert'));
+      put('.report-tag',`${t('Next connection from','Nächste Verbindung ab')} ${planned.endLabel}`);
+      put('.runtime',sleeping?`${t('Night rest until','Nachtruhe bis')} ${planned.endLabel}`:t('Awaiting wake-up report','Aufwachmeldung abwarten'));
+      put('.battery-meta .small',t('last reported battery values','zuletzt gemeldete Akkuwerte'));
+      put('.charge',t('Last reported: battery operation','Zuletzt gemeldet: Akkubetrieb'));
+      put('.battery-motion',level===null?t('Charge unknown','Ladestand unbekannt'):`${Math.round(level)} % · ${t('last reported','zuletzt gemeldet')}`);
+    }
     const retained=[voltage,source,charge,runtime,levelReading,quality].filter(r=>r.retained);
     const stamps=retained.map(r=>Date.parse(r.state?.last_updated)).filter(Number.isFinite);
     put('.stamp',retained.length?`${t('Last reported','Zuletzt gemeldet')}${stamps.length?' · '+new Date(Math.min(...stamps)).toLocaleString(language):''}`:t('Readings from the device','Messwerte vom Gerät'));
@@ -1199,9 +1252,10 @@ class SmartCatFlapCompactCard extends SmartCatFlapCard {
     put('.status',test?t('Test mode','Testmodus'):!connected?t('Last reported status','Zuletzt gemeldeter Stand'):ready?t('Detection ready','Erkennung bereit'):t('Checking flap','Klappe wird geprüft'));
     const direction=raw('sensor','last_opening_direction');
     put('.direction',direction==='inside'||direction==='innen'?t('Last opening: inward','Zuletzt nach innen geöffnet'):direction==='outside'||direction==='aussen'?t('Last opening: outward','Zuletzt nach außen geöffnet'):direction==='unclear'||direction==='unklar'?t('Last direction unclear','Letzte Richtung unklar'):t('No opening reported yet','Noch keine Öffnung gemeldet'));
+    const planned=this._plannedNightRest(connected);
     const voltage=this._reading('sensor','battery_voltage',true),charge=this._reading('sensor','charging_status',true),levelReading=this._reading('sensor','estimated_battery_level',true),source=this._reading('sensor','power_source',true);
     const historyState=this._hass.states[this._entity('sensor','history_model_status')];
-    const batteryDisplay=batteryDisplayState(historyState,levelReading,connected,language,Date.now(),this._reading('number','reporting_interval',true).state?.state),level=batteryDisplay.level;
+    const batteryDisplay=batteryDisplayState(historyState,levelReading,connected,language,Date.now(),this._reading('number','reporting_interval',true).state?.state,Boolean(planned)),level=batteryDisplay.level;
     const historyRuntime=this._reading('sensor','estimated_runtime',true);
     const runtimePrefix=this._config.entity_prefix||(this._config.legacy?'katzenklappe':'smart_cat_flap');
     const deviceRuntime=this._reading('sensor','estimated_runtime',true,`sensor.${runtimePrefix}_estimated_runtime`);
@@ -1239,6 +1293,14 @@ class SmartCatFlapCompactCard extends SmartCatFlapCard {
     const chargeTime=this._chargingTime(charge.state);
     if(chargeTime)put('.runtime',`${t('Until full','Bis voll')}: ${chargeTime.value}`);
     if(chargeTime)root.querySelector('.runtime').title=chargeTime.note;
+    if(planned){
+      const sleeping=planned.phase==='sleep';
+      put('.connection-label',sleeping?t('Night rest','Nachtruhe'):t('Reconnecting expected','Verbindung erwartet'));
+      put('.status',sleeping?t('Scheduled night rest','Geplante Nachtruhe'):t('Awaiting wake-up report','Aufwachmeldung abwarten'));
+      put('.charge',t('Battery · last reported','Akku · zuletzt gemeldet'));
+      put('.runtime',`${t('Next connection from','Nächste Verbindung ab')} ${planned.endLabel}`);
+      root.querySelector('.runtime').title=t('Expected sleep from the reported schedule; not a live device confirmation.','Erwartete Ruhezeit laut gemeldetem Zeitplan; keine aktuelle Bestätigung vom Gerät.');
+    }
     const retained=[voltage,charge,levelReading,source,quality,runtime].filter(r=>r.retained),times=retained.map(r=>Date.parse(r.state?.last_updated)).filter(Number.isFinite);
     put('.stamp',[estimateNotice,retained.length?`${t('Last reported','Zuletzt gemeldet')}${times.length?' · '+new Date(Math.min(...times)).toLocaleString(language):''}`:''].filter(Boolean).join(' · '));
     const path=catPhotoPath(this._hass.states[this._config.cat_photo_entity||'input_text.smart_cat_flap_cat_photo']?.state);

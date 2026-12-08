@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2026-12-08
+
+- Distinguish expected night rest from an overdue radio report in both dashboard sizes. Use the reported enabled schedule, Home Assistant time zone, battery source and a report close to the latest sleep window; a schedule alone cannot hide a prior outage. Keep the last battery colour and fill during expected sleep, label values as last reported and show the next connection time. Allow at least 15 minutes or three reporting intervals for the wake-up report before treating it as overdue. Device controls remain unavailable while disconnected; no firmware or sleep settings are changed.
+
 ## Unreleased — 2026-11-24
 
 - Hide stale battery percentages, voltage and active discharge labels in both dashboard sizes. Grey the offline overview and energy/status panels only after at least 15 minutes or three configured reporting intervals without a report. Retain red for a reported empty battery; distinguish missing communication from measured 0%. Historical measurements remain in diagnostic rows.
