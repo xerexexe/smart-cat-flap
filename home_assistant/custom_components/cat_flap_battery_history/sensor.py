@@ -155,6 +155,12 @@ class HistorySensor(SensorEntity):
                                               "forecast_daily_consumption_mah",
                                               "forecast", "mode_observations", "possible_night_gap_hours_max",
                                               "outside_night_gap_hours_min", "unclassified_gap_hours")}
-        return {"model_quality": result.get("quality"), "learning_days": result.get("learning_days"),
+        attributes = {"model_quality": result.get("quality"), "learning_days": result.get("learning_days"),
                 "basis": "measured battery intervals; deep-sleep gaps are not zero consumption",
                 "forecast": result.get("forecast")}
+        if self.key == "runtime":
+            attributes.update({key: result.get(key) for key in (
+                "is_provisional", "daily_consumption_mah", "remaining_capacity_mah",
+                "sample_age_hours", "latest_report", "observed_battery_hours"
+            )})
+        return attributes
