@@ -285,6 +285,10 @@ class BatteryHistory:
         )
         if mature and not stale and forecast["estimated"]:
             quality = "partial"
+        remaining_capacity = None
+        if latest and latest["level"] is not None and latest["capacity"] is not None:
+            if 0 <= latest["level"] <= 100 and latest["capacity"] > 0:
+                remaining_capacity = latest["capacity"] * latest["level"] / 100
         runtime = None
         if (mature and not stale and forecast_rate and latest["level"] is not None
                 and 0 <= latest["level"] <= 100 and latest["capacity"] is not None and latest["capacity"] > 0):
@@ -296,6 +300,9 @@ class BatteryHistory:
             "missing_hours": round(totals["missing_seconds"] / 3600, 2),
             "daily_consumption_mah": daily_rate, "runtime_hours": runtime,
             "forecast_daily_consumption_mah": forecast_rate,
+            "is_provisional": quality != "ready",
+            "remaining_capacity_mah": remaining_capacity,
+            "sample_age_hours": max(0, (now - latest["ts"]) / 3600) if latest else None,
             "forecast": forecast, "mode_observations": modes,
             "possible_night_gap_hours_max": round(possible_night / 3600, 2),
             "outside_night_gap_hours_min": round(outside_night / 3600, 2),
