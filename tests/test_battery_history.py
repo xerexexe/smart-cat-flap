@@ -21,10 +21,12 @@ class HistoryTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def add(self, elapsed, discharge, seconds, usb=0, boot=1, uptime=None):
+    def add(self, elapsed, discharge, seconds, usb=0, boot=1, uptime=None,
+            settings=None):
         return self.history.record(self.start + elapsed, {"v": 1, "b": boot, "d": discharge, "c": 0,
             "s": seconds, "u": usb, "g": 0, "t": elapsed if uptime is None else uptime},
-            {"level": 90, "capacity": 2000, "source": "battery"})
+            {"level": 90, "capacity": 2000, "source": "battery",
+             **(settings or {})})
 
     def test_weighted_intervals_not_wifi_snapshot_average(self):
         self.add(0, 0, 0)
@@ -96,6 +98,53 @@ class HistoryTests(unittest.TestCase):
         self.add(30 * 86400, 3000, 30 * 86400)
         self.assertAlmostEqual(self.history.summary(self.start + 30 * 86400)["runtime_hours"], 432)
         self.assertIsNone(self.history.summary(self.start + 30 * 86400 + 901)["runtime_hours"])
+
+    def test_calendar_forecast_combines_selected_mode_and_night(self):
+        saving = {"saving": "on", "reporting_interval": 5,
+                  "night_rest": "on", "night_start": 22, "night_end": 6}
+        normal = {**saving, "saving": "off"}
+        self.add(0, 0, 0, settings=saving)
+        self.add(86400, 120, 86400, settings=saving)
+        self.add(2 * 86400, 240, 2 * 86400, settings=normal)
+        self.add(3 * 86400, 960, 3 * 86400, settings=normal)
+        result = self.history.summary(self.start + 3 * 86400, saving, 1)
+        self.assertAlmostEqual(result["forecast_daily_consumption_mah"], 88)
+        self.assertAlmostEqual(result["mode_observations"]["normal"]["mah"], 720)
+        result = self.history.summary(self.start + 3 * 86400, normal, 1)
+        self.assertAlmostEqual(result["forecast_daily_consumption_mah"], 488)
+        result = self.history.summary(self.start + 3 * 86400,
+                                      {**normal, "night_rest": "off"}, 1)
+        self.assertAlmostEqual(result["forecast_daily_consumption_mah"], 720)
+
+    def test_sleep_without_measurement_is_not_free(self):
+        settings = {"saving": "off", "night_rest": "on",
+                    "night_start": 22, "night_end": 6}
+        self.add(0, 0, 0, settings=settings)
+        self.add(86400, 320, 16 * 3600, settings=settings)
+        result = self.history.summary(self.start + 86400, settings)
+        self.assertTrue(result["forecast"]["night_current_assumed"])
+        self.assertAlmostEqual(result["forecast_daily_consumption_mah"], 480)
+        self.assertEqual(result["possible_night_gap_hours_max"], 8)
+        self.assertEqual(result["outside_night_gap_hours_min"], 0)
+
+    def test_extra_missing_time_cannot_be_explained_by_night(self):
+        settings = {"saving": "on", "reporting_interval": 5,
+                    "night_rest": "on", "night_start": 22, "night_end": 6}
+        self.add(0, 0, 0, settings=settings)
+        self.add(86400, 60, 10 * 3600, settings=settings)
+        result = self.history.summary(self.start + 86400, settings, 1)
+        self.assertEqual(result["possible_night_gap_hours_max"], 8)
+        self.assertEqual(result["outside_night_gap_hours_min"], 6)
+
+    def test_changed_reporting_interval_uses_marked_nearest_sample(self):
+        settings = {"saving": "on", "reporting_interval": 5,
+                    "night_rest": "off"}
+        self.add(0, 0, 0, settings=settings)
+        self.add(86400, 120, 86400, settings=settings)
+        result = self.history.summary(self.start + 86400,
+                                      {**settings, "reporting_interval": 10})
+        self.assertEqual(result["forecast"]["basis"], "nearest_interval")
+        self.assertTrue(result["forecast"]["estimated"])
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ packages:
   xiao_radio: !include xiao-esp32c6-radio.yaml
 
 esphome:
-  min_version: 2026.11.0
+  min_version: 2026.12.2
   name: smart-cat-flap
   friendly_name: Smart Cat Flap
 

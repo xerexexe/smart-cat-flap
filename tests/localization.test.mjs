@@ -155,7 +155,7 @@ test('enabled night schedule stays editable online but cached states cannot impl
 test('history learning is explicit and runtime uses days in both languages',()=>{
   assert.equal(batteryHistoryNotice({state:'learning',attributes:{learning_days:4.8}},'de'),'Lernphase: 4/30 Tage');
   assert.equal(batteryHistoryNotice({state:'learning',attributes:{learning_days:4.8}},'en'),'Learning: 4/30 days');
-  assert.match(batteryHistoryNotice({state:'partial'},'de'),/Nachtlücken/);
+  assert.match(batteryHistoryNotice({state:'partial'},'de'),/Teilweise Messung/);
   assert.equal(batteryHistoryNotice({state:'unknown'},'de'),'Akkuhistorie wird geladen');
   assert.equal(batteryHistoryNotice({state:'ready'},'de'),'');
   assert.match(formatSensorValue({state:'55',attributes:{unit_of_measurement:'h'}},'sensor.katzenklappe_history_runtime','de'),/2.*7/);
