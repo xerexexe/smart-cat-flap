@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — v0.1.0-beta.4 candidate
+
+- Couple battery runtime to the selected saving mode, reporting interval and night schedule using existing SQLite history; distinguish measured rates from assumptions.
+- Expose forecast consumption and scheduled/unscheduled gap bounds without resetting stored data.
+- Prepare ESPHome 2026.12.2 firmware and a shorter reporting window after Home Assistant state synchronization, maintaining journal acknowledgement and timeout.
+- Hardware build, OTA and long-term validation are pending; do not treat this as a published release.
+
 ## Unreleased — 2026-12-08
 
 - Distinguish expected night rest from an overdue radio report in both dashboard sizes. Use the reported enabled schedule, Home Assistant time zone, battery source and a report close to the latest sleep window; a schedule alone cannot hide a prior outage. Keep the last battery colour and fill during expected sleep, label values as last reported and show the next connection time. Allow at least 15 minutes or three reporting intervals for the wake-up report before treating it as overdue. Device controls remain unavailable while disconnected; no firmware or sleep settings are changed.

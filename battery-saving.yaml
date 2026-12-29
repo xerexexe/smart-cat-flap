@@ -13,6 +13,7 @@ substitutions:
   saving_outside_contact_id: outside_contact
 
 esphome:
+  min_version: 2026.12.2
   includes:
     - <esp_sleep.h>
     - <driver/gpio.h>
@@ -22,6 +23,15 @@ esphome:
       - lambda: |-
           id(radio_window_start) = static_cast<uint32_t>(esphome::millis_64());
           id(last_report_cycle) = static_cast<uint32_t>(esphome::millis_64());
+
+api:
+  on_client_synced:
+    - lambda: |-
+        if (client_info.starts_with("Home Assistant"))
+          id(saving_ha_synced_at) = static_cast<uint32_t>(esphome::millis_64());
+  on_client_disconnected:
+    - lambda: |-
+        if (client_info.starts_with("Home Assistant")) id(saving_ha_synced_at) = 0;
 
 wifi:
   id: saving_wifi
@@ -48,6 +58,9 @@ globals:
     type: uint32_t
     initial_value: '0'
   - id: saving_ha_ready_at
+    type: uint32_t
+    initial_value: '0'
+  - id: saving_ha_synced_at
     type: uint32_t
     initial_value: '0'
   - id: saving_last_power_poll
@@ -89,6 +102,7 @@ script:
             id(last_report_cycle) = static_cast<uint32_t>(esphome::millis_64());
             id(delivery_last_send) = 0;
             id(saving_ha_ready_at) = 0;
+            id(saving_ha_synced_at) = 0;
           }
       - wifi.enable:
 
@@ -146,18 +160,28 @@ interval:
                   const uint32_t awake_ms = now - id(radio_window_start);
                   const bool subscribed = esphome::api::global_api_server->is_connected_with_state_subscription();
                   if (subscribed && id(saving_ha_ready_at) == 0) id(saving_ha_ready_at) = now;
-                  if (!subscribed) id(saving_ha_ready_at) = 0;
+                  if (!subscribed) {
+                    id(saving_ha_ready_at) = 0;
+                    id(saving_ha_synced_at) = 0;
+                  }
                   // A subscription starts asynchronous state delivery. Allow it to
                   // finish before disabling Wi-Fi, even after a slow reconnect.
                   const bool acknowledged = id(opening_journal).size() == 0 && subscribed &&
                     uint32_t(now - id(saving_ha_ready_at)) >= 10000;
-                  // Leave a connection window; failed Wi-Fi/HA attempts are bounded.
-                  if ((awake_ms >= 10000 && acknowledged) || awake_ms >= 60000) {
+                  // Initial states have been sent to HA. Keep five seconds for
+                  // follow-up telemetry/acknowledgements; never skip the journal.
+                  const bool synced = subscribed && id(saving_ha_synced_at) != 0 &&
+                    uint32_t(now - id(saving_ha_synced_at)) >= 5000 &&
+                    id(opening_journal).size() == 0;
+                  // Keep the existing fallback and bounded retry window.
+                  if ((awake_ms >= 5000 && synced) ||
+                      (awake_ms >= 10000 && acknowledged) || awake_ms >= 60000) {
                     ESP_LOGI("saving", "Radio off; next report in %.0f minutes at %llu ms", id(reporting_minutes).state,
                       (unsigned long long) (esphome::millis_64() + period));
                     id(radio_awake) = false;
                     id(last_report_cycle) = now;
                     id(saving_ha_ready_at) = 0;
+                    id(saving_ha_synced_at) = 0;
                     id(saving_wifi).disable();
                   }
                   return;

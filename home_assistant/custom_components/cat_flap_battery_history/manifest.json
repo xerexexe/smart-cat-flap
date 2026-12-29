@@ -1,7 +1,7 @@
 {
   "domain": "cat_flap_battery_history",
   "name": "Cat Flap Battery History",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "documentation": "https://github.com/xerexexe/smart-cat-flap",
   "codeowners": [],
   "requirements": [],
